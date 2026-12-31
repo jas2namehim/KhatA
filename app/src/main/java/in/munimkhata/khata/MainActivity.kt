@@ -1,13 +1,14 @@
 package `in`.munimkhata.khata
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.DatePickerDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
@@ -15,6 +16,8 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
 import android.widget.*
 import java.time.Instant
 import java.time.LocalDate
@@ -28,19 +31,25 @@ class MainActivity : Activity() {
     private lateinit var db: KhataDb
     private val prefs by lazy { getSharedPreferences("khata_prefs", Context.MODE_PRIVATE) }
 
+    // Theme Palette (Blue & White / Blue & Pure Black)
     private var darkMode = false
     private val blue = Color.parseColor("#1D63ED")
     private val red = Color.parseColor("#DC2626")
     private val green = Color.parseColor("#16A34A")
-    private val bg get() = if (darkMode) Color.BLACK else Color.WHITE
-    private val surface get() = if (darkMode) Color.parseColor("#0D1117") else Color.parseColor("#F1F5F9")
-    private val border get() = if (darkMode) Color.parseColor("#1F2937") else Color.parseColor("#E2E8F0")
-    private val textPrimary get() = if (darkMode) Color.WHITE else Color.parseColor("#0F172A")
-    private val textMuted get() = if (darkMode) Color.parseColor("#94A3B8") else Color.parseColor("#64748B")
+    private val bg get() = if (darkMode) Color.parseColor("#000000") else Color.parseColor("#FFFFFF")
+    private val surface get() = if (darkMode) Color.parseColor("#0D1117") else Color.parseColor("#F8FAFC")
+    private val surfaceAlt get() = if (darkMode) Color.parseColor("#161B22") else Color.parseColor("#F1F5F9")
+    private val border get() = if (darkMode) Color.parseColor("#21262D") else Color.parseColor("#E2E8F0")
+    private val textPrimary get() = if (darkMode) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A")
+    private val textMuted get() = if (darkMode) Color.parseColor("#8B949E") else Color.parseColor("#64748B")
     private val blueSoft get() = if (darkMode) Color.parseColor("#172554") else Color.parseColor("#EFF6FF")
+    private val redSoft get() = if (darkMode) Color.parseColor("#2A1215") else Color.parseColor("#FEF2F2")
+    private val greenSoft get() = if (darkMode) Color.parseColor("#0F291A") else Color.parseColor("#F0FDF4")
 
-    private var currentTab = 0
+    // App State
+    private var currentTab = 0 // 0=Entry, 1=Query, 2=Watchlist
 
+    // Entry Pad State
     private var expr = ""
     private var isIncome = false
     private var selectedWalletId = -1L
@@ -50,11 +59,13 @@ class MainActivity : Activity() {
     private val selectedTagIds = linkedSetOf<Long>()
     private var lastSavedEntryId: Long? = null
 
-    private var queryRange = 2
+    // Query State
+    private var queryRange = 2 // 0=Day, 1=Week, 2=Month, 3=Year, 4=All
     private val queryTagIds = linkedSetOf<Long>()
     private var queryMatchAll = true
     private var queryWalletId: Long? = null
 
+    // Root Containers
     private lateinit var rootLayout: LinearLayout
     private lateinit var contentHost: FrameLayout
     private lateinit var capBtn: TextView
@@ -68,6 +79,10 @@ class MainActivity : Activity() {
         selectedWalletId = db.getWallets().firstOrNull()?.id ?: -1L
         rebuildWholeUi()
     }
+
+    // =========================================================================
+    // SHELL (HEADER + CONTENT + BOTTOM NAV)
+    // =========================================================================
 
     private fun rebuildWholeUi() {
         window.statusBarColor = bg
@@ -85,10 +100,11 @@ class MainActivity : Activity() {
             )
         }
 
+        // Crisp Header
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(8))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
         }
 
         val iconView = ImageView(this).apply {
@@ -102,24 +118,33 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        capBtn = pillButton("Cap ${formatRupees(db.totalCapitalPaise())}", blueSoft, blue, bold = true) {
-            showWalletsDialog()
+        capBtn = pillButton("Cap ${formatRupees(db.totalCapitalPaise())}", blueSoft, blue, strokeColor = if (darkMode) blue else Color.parseColor("#BFDBFE"), bold = true) {
+            showCapitalSheet()
         }.apply {
             fontFeatureSettings = "tnum"
         }
-        val themeBtn = pillButton(if (darkMode) "☀" else "☾", surface, textPrimary) {
-            darkMode = !darkMode
-            prefs.edit().putBoolean("dark_mode", darkMode).apply()
-            rebuildWholeUi()
+        val themeBtn = TextView(this).apply {
+            text = if (darkMode) "☀" else "☾"
+            gravity = Gravity.CENTER
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            background = rounded(surfaceAlt, dp(18), border)
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(8) }
+            setOnClickListener {
+                darkMode = !darkMode
+                prefs.edit().putBoolean("dark_mode", darkMode).apply()
+                rebuildWholeUi()
+            }
         }
 
         header.addView(iconView)
         header.addView(title)
         header.addView(capBtn)
-        header.addView(space(dp(6)))
         header.addView(themeBtn)
         rootLayout.addView(header)
+        rootLayout.addView(divider())
 
+        // Undo Banner
         undoBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -151,26 +176,29 @@ class MainActivity : Activity() {
         undoBar.addView(undoAction)
         rootLayout.addView(undoBar)
 
+        // Content Host
         contentHost = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         rootLayout.addView(contentHost)
 
+        // Bottom Navigation
+        rootLayout.addView(divider())
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(bg)
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            setPadding(dp(10), dp(6), dp(10), dp(8))
         }
         listOf("Entry", "Query", "Watchlist").forEachIndexed { idx, label ->
             val active = currentTab == idx
             val btn = TextView(this).apply {
                 text = label
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(if (active) blue else textMuted)
-                background = rounded(if (active) blueSoft else Color.TRANSPARENT, dp(10))
-                setPadding(dp(8), dp(10), dp(8), dp(10))
+                background = rounded(if (active) blueSoft else Color.TRANSPARENT, dp(12))
+                setPadding(dp(8), dp(9), dp(8), dp(9))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginStart = dp(4); marginEnd = dp(4)
                 }
@@ -183,7 +211,6 @@ class MainActivity : Activity() {
             }
             nav.addView(btn)
         }
-        rootLayout.addView(divider())
         rootLayout.addView(nav)
 
         setContentView(rootLayout)
@@ -203,6 +230,10 @@ class MainActivity : Activity() {
         }
     }
 
+    // =========================================================================
+    // TAB 0: ZERO-SCROLL ONE-HANDED ENTRY PAD
+    // =========================================================================
+
     private fun buildEntryTab(): View {
         val wallets = db.getWallets()
         if (wallets.none { it.id == selectedWalletId }) {
@@ -212,45 +243,72 @@ class MainActivity : Activity() {
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(4), dp(12), dp(8))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
+        // 1. Hero Amount Display + Live Wallet Impact Pill
         val amountPaise = evalExprPaise(expr)
-        val amountRow = LinearLayout(this).apply {
+        val amountCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(4), 0, dp(6))
+            background = rounded(surface, dp(16), border)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
         }
         val amountTv = TextView(this).apply {
             text = if (expr.isEmpty()) "₹ 0" else "₹ $expr"
             setTextColor(if (isIncome) green else textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f)
             typeface = Typeface.DEFAULT_BOLD
             fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
+            maxLines = 1
         }
-        val previewText = if (activeWallet != null && amountPaise > 0) {
+        amountCard.addView(amountTv)
+
+        if (activeWallet != null) {
+            val hasAmt = amountPaise > 0
             val after = activeWallet.currentPaise + if (isIncome) amountPaise else -amountPaise
-            "${activeWallet.name}: ${formatRupees(activeWallet.currentPaise)} → ${formatRupees(after)}"
-        } else if (activeWallet != null) {
-            "${activeWallet.name}: ${formatRupees(activeWallet.currentPaise)}"
-        } else ""
-
-        val previewTv = TextView(this).apply {
-            text = previewText
-            setTextColor(if (amountPaise > 0) (if (isIncome) green else red) else textMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            fontFeatureSettings = "tnum"
-            gravity = Gravity.CENTER
+            val previewText = if (hasAmt) {
+                "${activeWallet.name}: ${formatRupees(activeWallet.currentPaise)} → ${formatRupees(after)}"
+            } else {
+                "${activeWallet.name} balance: ${formatRupees(activeWallet.currentPaise)}"
+            }
+            val pBg = when {
+                !hasAmt -> Color.TRANSPARENT
+                isIncome -> greenSoft
+                else -> redSoft
+            }
+            val pFg = when {
+                !hasAmt -> textMuted
+                isIncome -> green
+                else -> red
+            }
+            val previewPill = TextView(this).apply {
+                text = previewText
+                setTextColor(pFg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = if (hasAmt) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                fontFeatureSettings = "tnum"
+                background = rounded(pBg, dp(12))
+                setPadding(dp(10), dp(3), dp(10), dp(3))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
+            }
+            amountCard.addView(previewPill)
         }
-        amountRow.addView(amountTv)
-        amountRow.addView(previewTv)
-        col.addView(amountRow)
+        col.addView(amountCard)
 
+        // 2. Wrapped Tag Tray (Internal scroll only if many tags)
         val tagScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             isVerticalScrollBarEnabled = false
@@ -259,6 +317,9 @@ class MainActivity : Activity() {
 
         val combos = db.getRecentCombos(3)
         if (combos.isNotEmpty()) {
+            tagBox.addView(labelTv("RECENT COMBOS", 10f, textMuted, bold = true).apply {
+                setPadding(dp(2), 0, 0, dp(4))
+            })
             val comboWrap = WrapLayout(this, dp(6), dp(6))
             combos.forEach { combo ->
                 val label = combo.joinToString(" · ") { it.name }
@@ -282,8 +343,9 @@ class MainActivity : Activity() {
             tagsWrap.addView(
                 pillButton(
                     if (checked) "✓ ${tag.name}" else tag.name,
-                    if (checked) blue else surface,
+                    if (checked) blue else surfaceAlt,
                     if (checked) Color.WHITE else textPrimary,
+                    strokeColor = if (checked) blue else border,
                     bold = checked
                 ) {
                     if (checked) selectedTagIds.remove(tag.id) else selectedTagIds.add(tag.id)
@@ -292,7 +354,7 @@ class MainActivity : Activity() {
             )
         }
         tagsWrap.addView(pillButton("+ New", Color.TRANSPARENT, blue, strokeColor = blue, bold = true) {
-            showNewTagDialog { newId ->
+            showNewTagSheet { newId ->
                 selectedTagIds.add(newId)
                 renderCurrentTab()
             }
@@ -301,6 +363,7 @@ class MainActivity : Activity() {
         tagScroll.addView(tagBox)
         col.addView(tagScroll)
 
+        // Optional Note Bar (Toggled)
         if (showNoteBar) {
             val noteEdit = EditText(this).apply {
                 setText(entryNote)
@@ -308,8 +371,8 @@ class MainActivity : Activity() {
                 setTextColor(textPrimary)
                 setHintTextColor(textMuted)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                background = rounded(surface, dp(10), border)
-                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = rounded(surface, dp(12), border)
+                setPadding(dp(12), dp(9), dp(12), dp(9))
                 setSingleLine(true)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -320,37 +383,58 @@ class MainActivity : Activity() {
             col.addView(noteEdit)
         }
 
+        // 3. Thumb-Zone Controls Row (Segmented Out/In + Wallet + Date + Note)
         val ctrlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8); bottomMargin = dp(8) }
+            ).apply { topMargin = dp(8); bottomMargin = dp(6) }
         }
-        val dirBtn = pillButton(
-            if (isIncome) "+ In" else "− Out",
-            if (isIncome) green else red,
-            Color.WHITE,
-            bold = true
-        ) {
-            isIncome = !isIncome
-            renderCurrentTab()
+
+        // Segmented Out / In Toggle
+        val segToggle = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(surfaceAlt, dp(20), border)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
         }
-        val walletBtn = pillButton("${activeWallet?.name ?: "Wallet"} ▾", surface, textPrimary, strokeColor = border) {
-            val names = wallets.map { "${it.name} (${formatRupees(it.currentPaise)})" }.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Select Wallet")
-                .setItems(names) { _, which ->
-                    selectedWalletId = wallets[which].id
+        val outSeg = TextView(this).apply {
+            text = "− Out"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (!isIncome) Color.WHITE else textMuted)
+            background = rounded(if (!isIncome) red else Color.TRANSPARENT, dp(16))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener {
+                if (isIncome) { isIncome = false; renderCurrentTab() }
+            }
+        }
+        val inSeg = TextView(this).apply {
+            text = "+ In"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (isIncome) Color.WHITE else textMuted)
+            background = rounded(if (isIncome) green else Color.TRANSPARENT, dp(16))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener {
+                if (!isIncome) { isIncome = true; renderCurrentTab() }
+            }
+        }
+        segToggle.addView(outSeg)
+        segToggle.addView(inSeg)
+
+        val walletBtn = pillButton("${activeWallet?.name ?: "Wallet"} ▾", surfaceAlt, textPrimary, strokeColor = border, bold = true) {
+            showWalletPickerSheet(includeAll = false, currentId = selectedWalletId) { picked ->
+                if (picked != null) {
+                    selectedWalletId = picked
                     renderCurrentTab()
                 }
-                .setNeutralButton("+ Add Wallet") { _, _ -> showAddWalletDialog() }
-                .show()
+            }
         }
         val dateLabel = if (entryDate == LocalDate.now()) "Today"
                         else entryDate.format(DateTimeFormatter.ofPattern("dd MMM"))
-        val dateBtn = pillButton(dateLabel, surface, textPrimary, strokeColor = border) {
+        val dateBtn = pillButton(dateLabel, surfaceAlt, textPrimary, strokeColor = border) {
             DatePickerDialog(this, { _, y, m, d ->
                 entryDate = LocalDate.of(y, m + 1, d)
                 renderCurrentTab()
@@ -358,15 +442,16 @@ class MainActivity : Activity() {
         }
         val noteBtn = pillButton(
             if (entryNote.isNotBlank()) "Note •" else "Note",
-            if (showNoteBar || entryNote.isNotBlank()) blueSoft else surface,
+            if (showNoteBar || entryNote.isNotBlank()) blueSoft else surfaceAlt,
             if (showNoteBar || entryNote.isNotBlank()) blue else textPrimary,
-            strokeColor = border
+            strokeColor = if (showNoteBar || entryNote.isNotBlank()) blue else border,
+            bold = entryNote.isNotBlank()
         ) {
             showNoteBar = !showNoteBar
             renderCurrentTab()
         }
 
-        ctrlRow.addView(dirBtn)
+        ctrlRow.addView(segToggle)
         ctrlRow.addView(space(dp(6)))
         ctrlRow.addView(walletBtn)
         ctrlRow.addView(space(dp(6)))
@@ -375,11 +460,12 @@ class MainActivity : Activity() {
         ctrlRow.addView(noteBtn)
         col.addView(ctrlRow)
 
+        // 4. 4x4 Calculator Keypad + Chunky Save
         val keys = listOf(
             listOf("7", "8", "9", "⌫"),
             listOf("4", "5", "6", "+"),
             listOf("1", "2", "3", "−"),
-            listOf(".", "0", "×", "SAVE")
+            listOf(".", "0", "×", "Save")
         )
         val pad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         keys.forEach { rowKeys ->
@@ -391,12 +477,12 @@ class MainActivity : Activity() {
                 ).apply { topMargin = dp(5) }
             }
             rowKeys.forEachIndexed { idx, k ->
-                val isSave = k == "SAVE"
+                val isSave = k == "Save"
                 val isOp = k in setOf("+", "−", "×", "⌫")
                 val keyBtn = TextView(this).apply {
                     text = k
                     gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isSave) 15f else 20f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isSave) 16f else 20f)
                     typeface = Typeface.DEFAULT_BOLD
                     setTextColor(
                         when {
@@ -409,12 +495,13 @@ class MainActivity : Activity() {
                         when {
                             isSave -> blue
                             isOp -> blueSoft
-                            else -> surface
+                            else -> surfaceAlt
                         },
-                        dp(12)
+                        dp(14),
+                        if (isSave || isOp) Color.TRANSPARENT else border
                     )
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-                        if (idx > 0) leftMargin = dp(5)
+                        if (idx > 0) leftMargin = dp(6)
                     }
                     setOnClickListener { handleKey(k) }
                     if (k == "⌫") {
@@ -436,7 +523,7 @@ class MainActivity : Activity() {
     private fun handleKey(k: String) {
         when (k) {
             "⌫" -> if (expr.isNotEmpty()) expr = expr.dropLast(1)
-            "SAVE" -> saveCurrentEntry()
+            "Save" -> saveCurrentEntry()
             "+", "−", "×" -> {
                 if (expr.isNotEmpty() && expr.last() !in setOf('+', '−', '×', '.')) {
                     expr += k
@@ -450,7 +537,7 @@ class MainActivity : Activity() {
             }
             else -> if (expr.length < 18) expr += k
         }
-        if (k != "SAVE") renderCurrentTab()
+        if (k != "Save") renderCurrentTab()
     }
 
     private fun saveCurrentEntry() {
@@ -478,33 +565,37 @@ class MainActivity : Activity() {
         renderCurrentTab()
     }
 
+    // =========================================================================
+    // TAB 1: QUERY & 4-METRIC ANALYTICS
+    // =========================================================================
+
     private fun buildQueryTab(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setPadding(dp(12), dp(8), dp(12), dp(4))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
+        // 1. Segmented Time Range Bar
         val rangeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surfaceAlt, dp(12), border)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
         }
         listOf("Day", "Week", "Month", "Year", "All").forEachIndexed { idx, label ->
             val active = queryRange == idx
             val b = TextView(this).apply {
                 text = label
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                setTextColor(if (active) Color.WHITE else textPrimary)
-                background = rounded(if (active) blue else surface, dp(8))
-                setPadding(dp(4), dp(8), dp(4), dp(8))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx > 0) leftMargin = dp(4)
-                }
+                setTextColor(if (active) Color.WHITE else textMuted)
+                background = rounded(if (active) blue else Color.TRANSPARENT, dp(9))
+                setPadding(dp(4), dp(7), dp(4), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     queryRange = idx
                     renderCurrentTab()
@@ -515,6 +606,7 @@ class MainActivity : Activity() {
         col.addView(rangeRow)
         col.addView(space(dp(8)))
 
+        // 2. Checkable Tag Pills + Wallet Filter
         val tagsWrap = WrapLayout(this, dp(6), dp(6))
         val allTags = db.getTags().sortedByDescending { it.id in queryTagIds }
         allTags.forEach { tag ->
@@ -522,8 +614,9 @@ class MainActivity : Activity() {
             tagsWrap.addView(
                 pillButton(
                     if (checked) "✓ ${tag.name}" else tag.name,
-                    if (checked) blue else surface,
+                    if (checked) blue else surfaceAlt,
                     if (checked) Color.WHITE else textPrimary,
+                    strokeColor = if (checked) blue else border,
                     bold = checked
                 ) {
                     if (checked) queryTagIds.remove(tag.id) else queryTagIds.add(tag.id)
@@ -535,13 +628,10 @@ class MainActivity : Activity() {
         val wallets = db.getWallets()
         val wLabel = wallets.firstOrNull { it.id == queryWalletId }?.name ?: "All Wallets"
         tagsWrap.addView(pillButton("$wLabel ▾", Color.TRANSPARENT, textMuted, strokeColor = border) {
-            val opts = (listOf("All Wallets") + wallets.map { it.name }).toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Filter Wallet")
-                .setItems(opts) { _, which ->
-                    queryWalletId = if (which == 0) null else wallets[which - 1].id
-                    renderCurrentTab()
-                }.show()
+            showWalletPickerSheet(includeAll = true, currentId = queryWalletId) { picked ->
+                queryWalletId = picked
+                renderCurrentTab()
+            }
         })
         if (queryTagIds.size >= 2) {
             tagsWrap.addView(
@@ -552,7 +642,7 @@ class MainActivity : Activity() {
             )
         }
         if (queryTagIds.isNotEmpty() || queryWalletId != null) {
-            tagsWrap.addView(pillButton("Clear", Color.TRANSPARENT, red, strokeColor = red) {
+            tagsWrap.addView(pillButton("Clear", redSoft, red, bold = true) {
                 queryTagIds.clear()
                 queryWalletId = null
                 renderCurrentTab()
@@ -561,6 +651,7 @@ class MainActivity : Activity() {
         col.addView(tagsWrap)
         col.addView(space(dp(10)))
 
+        // 3. 4-Metric Summary Card
         val (startMs, endMs, baseStart, baseEnd, baseDivisor, trendLabel) = computeRangeWindow(queryRange)
         val tagList = queryTagIds.toList()
         val m = db.queryMetrics(startMs, endMs, tagList, queryMatchAll, queryWalletId)
@@ -571,7 +662,7 @@ class MainActivity : Activity() {
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(surface, dp(14), border)
+            background = rounded(surface, dp(16), border)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
 
@@ -583,8 +674,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        oopCol.addView(labelTv("OUT OF POCKET", 11f, textMuted, bold = true))
-        oopCol.addView(labelTv(formatRupees(m.outOfPocketPaise), 26f, textPrimary, bold = true, tnum = true))
+        oopCol.addView(labelTv("OUT OF POCKET", 10.5f, textMuted, bold = true))
+        oopCol.addView(labelTv(formatRupees(m.outOfPocketPaise), 28f, textPrimary, bold = true, tnum = true))
         topRow.addView(oopCol)
 
         if (tagList.isNotEmpty()) {
@@ -601,12 +692,32 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { topMargin = dp(10) }
         }
-        splitRow.addView(labelTv("Exp: ${formatRupees(m.expensePaise)}", 13f, red, bold = true, tnum = true).apply {
+        val expBadge = TextView(this).apply {
+            text = "Exp ${formatRupees(m.expensePaise)}"
+            setTextColor(red)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            fontFeatureSettings = "tnum"
+            background = rounded(redSoft, dp(10))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(6) }
+        }
+        val incBadge = TextView(this).apply {
+            text = "Inc ${formatRupees(m.incomePaise)}"
+            setTextColor(green)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            fontFeatureSettings = "tnum"
+            background = rounded(greenSoft, dp(10))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        splitRow.addView(labelTv("Inc: ${formatRupees(m.incomePaise)}", 13f, green, bold = true, tnum = true))
+        }
+        splitRow.addView(expBadge)
+        splitRow.addView(incBadge)
         card.addView(splitRow)
 
         if (trendLabel.isNotEmpty()) {
@@ -623,16 +734,17 @@ class MainActivity : Activity() {
                              else if (baseExp > 0L && m.expensePaise < baseExp) green
                              else textMuted
             card.addView(labelTv(trendText, 12f, trendColor, bold = true).apply {
-                setPadding(0, dp(6), 0, 0)
+                setPadding(dp(2), dp(8), 0, 0)
             })
         }
         col.addView(card)
 
+        // 4. Co-Occurring Tags Drill-Down
         if (tagList.isNotEmpty()) {
             val coTags = db.queryCoOccurringTags(startMs, endMs, tagList, queryWalletId)
             if (coTags.isNotEmpty()) {
                 val coWrap = WrapLayout(this, dp(6), dp(6)).apply {
-                    setPadding(0, dp(8), 0, dp(4))
+                    setPadding(0, dp(8), 0, dp(2))
                 }
                 coTags.forEach { ct ->
                     coWrap.addView(pillButton("+ ${ct.name} ${formatRupees(ct.expensePaise)}", blueSoft, blue) {
@@ -644,6 +756,7 @@ class MainActivity : Activity() {
             }
         }
 
+        // 5. Scrollable Matching Entries
         val listScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
                 topMargin = dp(8)
@@ -655,34 +768,36 @@ class MainActivity : Activity() {
         if (entries.isEmpty()) {
             listCol.addView(labelTv("No matching entries", 14f, textMuted).apply {
                 gravity = Gravity.CENTER
-                setPadding(0, dp(24), 0, dp(24))
+                setPadding(0, dp(28), 0, dp(28))
             })
         } else {
             entries.forEach { e ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = rounded(surface, dp(10))
+                    background = rounded(surface, dp(12), border)
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { bottomMargin = dp(6) }
-                    setOnClickListener { showEditEntryDialog(e) }
+                    setOnClickListener { showEditEntrySheet(e) }
                 }
                 val left = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 }
-                val meta = buildString {
-                    append(e.walletName)
-                    if (e.tagNames.isNotEmpty()) append(" · ${e.tagNames.joinToString(", ")}")
-                }
-                left.addView(labelTv(meta, 13f, textPrimary, bold = true))
+                val topLine = if (e.tagNames.isNotEmpty()) e.tagNames.joinToString(" · ") else "Untagged"
+                left.addView(labelTv(topLine, 13.5f, textPrimary, bold = true))
                 val dateStr = Instant.ofEpochMilli(e.occurredAt)
                     .atZone(ZoneId.systemDefault()).toLocalDate()
                     .format(DateTimeFormatter.ofPattern("dd MMM"))
-                val sub = if (e.note.isNotBlank()) "$dateStr · ${e.note}" else dateStr
+                val sub = buildString {
+                    append(e.walletName)
+                    append(" · ")
+                    append(dateStr)
+                    if (e.note.isNotBlank()) append(" · ${e.note}")
+                }
                 left.addView(labelTv(sub, 12f, textMuted))
 
                 val amt = labelTv(
@@ -702,6 +817,10 @@ class MainActivity : Activity() {
         return col
     }
 
+    // =========================================================================
+    // TAB 2: WATCHLIST, WALLETS & BACKUP
+    // =========================================================================
+
     private fun buildWatchlistTab(): View {
         val scroll = ScrollView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -711,17 +830,40 @@ class MainActivity : Activity() {
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(16))
+            setPadding(dp(14), dp(10), dp(14), dp(18))
         }
 
+        // Total Capital Hero Card
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(blueSoft, dp(16), if (darkMode) blue else Color.parseColor("#BFDBFE"))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+            setOnClickListener { showCapitalSheet() }
+        }
+        val heroLeft = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        heroLeft.addView(labelTv("TOTAL CAPITAL POOL", 10.5f, blue, bold = true))
+        heroLeft.addView(labelTv(formatRupees(db.totalCapitalPaise()), 26f, textPrimary, bold = true, tnum = true))
+        heroCard.addView(heroLeft)
+        heroCard.addView(pillButton("Manage", blue, Color.WHITE, bold = true) { showCapitalSheet() })
+        col.addView(heroCard)
+
+        // Wallets Section
         val wHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        wHead.addView(labelTv("WALLETS & CAPITAL", 12f, textMuted, bold = true).apply {
+        wHead.addView(labelTv("WALLETS", 11f, textMuted, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        wHead.addView(pillButton("+ Add Wallet", blueSoft, blue, bold = true) { showAddWalletDialog() })
+        wHead.addView(pillButton("+ Add Wallet", blueSoft, blue, bold = true) { showAddWalletSheet() })
         col.addView(wHead)
         col.addView(space(dp(8)))
 
@@ -729,13 +871,13 @@ class MainActivity : Activity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = rounded(surface, dp(12), border)
+                background = rounded(surface, dp(14), border)
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(6) }
-                setOnClickListener { showEditWalletDialog(w) }
+                setOnClickListener { showEditWalletSheet(w) }
             }
             card.addView(labelTv(w.name, 15f, textPrimary, bold = true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -744,8 +886,9 @@ class MainActivity : Activity() {
             col.addView(card)
         }
 
+        // Pinned Watchlist
         col.addView(space(dp(14)))
-        col.addView(labelTv("PINNED WATCHLIST (THIS MONTH)", 12f, textMuted, bold = true))
+        col.addView(labelTv("PINNED WATCHLIST (THIS MONTH)", 11f, textMuted, bold = true))
         col.addView(space(dp(8)))
 
         val (mStart, mEnd, _, _, _, _) = computeRangeWindow(2)
@@ -758,7 +901,7 @@ class MainActivity : Activity() {
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = rounded(surface, dp(12), border)
+                    background = rounded(surface, dp(14), border)
                     setPadding(dp(14), dp(12), dp(14), dp(12))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -771,23 +914,12 @@ class MainActivity : Activity() {
                         currentTab = 1
                         rebuildWholeUi()
                     }
-                    setOnLongClickListener {
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Unpin ${p.label}?")
-                            .setPositiveButton("Unpin") { _, _ ->
-                                db.unpinCombo(p.id)
-                                renderCurrentTab()
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                        true
-                    }
                 }
                 val info = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 }
-                info.addView(labelTv(p.label, 14f, textPrimary, bold = true))
+                info.addView(labelTv(p.label, 14.5f, textPrimary, bold = true))
                 info.addView(labelTv("Out of pocket: ${formatRupees(met.outOfPocketPaise)}", 13f, blue, bold = true, tnum = true))
                 card.addView(info)
                 card.addView(pillButton("+ Log", blue, Color.WHITE, bold = true) {
@@ -796,33 +928,28 @@ class MainActivity : Activity() {
                     currentTab = 0
                     rebuildWholeUi()
                 })
+                card.addView(space(dp(6)))
+                card.addView(pillButton("✕", redSoft, red, bold = true) {
+                    db.unpinCombo(p.id)
+                    renderCurrentTab()
+                })
                 col.addView(card)
             }
         }
 
+        // Offline Backup
         col.addView(space(dp(16)))
-        col.addView(labelTv("OFFLINE BACKUP", 12f, textMuted, bold = true))
+        col.addView(labelTv("OFFLINE BACKUP", 11f, textMuted, bold = true))
         col.addView(space(dp(8)))
         val bkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bkRow.addView(pillButton("Copy JSON Backup", surface, textPrimary, strokeColor = border) {
+        bkRow.addView(pillButton("Copy JSON", surfaceAlt, textPrimary, strokeColor = border, bold = true) {
             val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("KhatA Backup", db.exportJson()))
             Toast.makeText(this, "Backup JSON copied to clipboard", Toast.LENGTH_SHORT).show()
         })
         bkRow.addView(space(dp(8)))
-        bkRow.addView(pillButton("Restore JSON", surface, textPrimary, strokeColor = border) {
-            val input = EditText(this).apply { hint = "Paste KhatA JSON here" }
-            AlertDialog.Builder(this)
-                .setTitle("Restore Backup")
-                .setView(input)
-                .setPositiveButton("Restore") { _, _ ->
-                    val ok = db.importJson(input.text.toString())
-                    Toast.makeText(this, if (ok) "Restored!" else "Invalid JSON", Toast.LENGTH_SHORT).show()
-                    refreshHeaderCapital()
-                    renderCurrentTab()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+        bkRow.addView(pillButton("Restore JSON", surfaceAlt, textPrimary, strokeColor = border, bold = true) {
+            showRestoreSheet()
         })
         col.addView(bkRow)
 
@@ -830,125 +957,297 @@ class MainActivity : Activity() {
         return scroll
     }
 
-    private fun showWalletsDialog() {
-        val wallets = db.getWallets()
-        val items = wallets.map { "${it.name}  —  ${formatRupees(it.currentPaise)}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Total Capital: ${formatRupees(db.totalCapitalPaise())}")
-            .setItems(items) { _, which -> showEditWalletDialog(wallets[which]) }
-            .setPositiveButton("+ Add Wallet") { _, _ -> showAddWalletDialog() }
-            .setNegativeButton("Close", null)
-            .show()
+    // =========================================================================
+    // CUSTOM SLIDE-UP BOTTOM SHEETS (ZERO SYSTEM ALERTDIALOGS)
+    // =========================================================================
+
+    private fun openBottomSheet(title: String, buildContent: (LinearLayout, Dialog) -> Unit) {
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.parseColor("#88000000")))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+
+        val backdrop = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setOnClickListener { dialog.dismiss() }
+        }
+
+        val sheetBg = GradientDrawable().apply {
+            setColor(bg)
+            cornerRadii = floatArrayOf(
+                dp(22).toFloat(), dp(22).toFloat(),
+                dp(22).toFloat(), dp(22).toFloat(),
+                0f, 0f, 0f, 0f
+            )
+            setStroke(dp(1), border)
+        }
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = sheetBg
+            setPadding(dp(18), dp(10), dp(18), dp(22))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+            isClickable = true
+        }
+
+        // Drag handle
+        val handle = View(this).apply {
+            background = rounded(border, dp(4))
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            }
+        }
+        sheet.addView(handle)
+
+        // Sheet header
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        headRow.addView(labelTv(title, 18f, textPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headRow.addView(pillButton("✕", surfaceAlt, textMuted, bold = true) { dialog.dismiss() })
+        sheet.addView(headRow)
+
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        buildContent(body, dialog)
+        sheet.addView(body)
+
+        backdrop.addView(sheet)
+        dialog.setContentView(backdrop)
+        dialog.show()
     }
 
-    private fun showAddWalletDialog() {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), 0)
+    private fun showCapitalSheet() {
+        openBottomSheet("Capital & Wallets") { body, dialog ->
+            val totalBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(blueSoft, dp(14))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) }
+            }
+            totalBox.addView(labelTv("TOTAL CAPITAL", 10.5f, blue, bold = true))
+            totalBox.addView(labelTv(formatRupees(db.totalCapitalPaise()), 26f, textPrimary, bold = true, tnum = true))
+            body.addView(totalBox)
+
+            db.getWallets().forEach { w ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(surface, dp(12), border)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        showEditWalletSheet(w)
+                    }
+                }
+                row.addView(labelTv(w.name, 15f, textPrimary, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(labelTv(formatRupees(w.currentPaise), 15f, blue, bold = true, tnum = true))
+                body.addView(row)
+            }
+
+            body.addView(space(dp(8)))
+            body.addView(fullWidthButton("+ Add New Wallet", blue, Color.WHITE) {
+                dialog.dismiss()
+                showAddWalletSheet()
+            })
         }
-        val nameEt = EditText(this).apply { hint = "Wallet name (e.g. HDFC, Pocket Money)" }
-        val balEt = EditText(this).apply {
-            hint = "Current balance in ₹ (e.g. 5000)"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+    }
+
+    private fun showWalletPickerSheet(includeAll: Boolean, currentId: Long?, onPick: (Long?) -> Unit) {
+        openBottomSheet("Select Wallet") { body, dialog ->
+            if (includeAll) {
+                val active = currentId == null
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(if (active) blueSoft else surface, dp(12), if (active) blue else border)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onPick(null)
+                    }
+                }
+                row.addView(labelTv("All Wallets", 15f, if (active) blue else textPrimary, bold = true))
+                body.addView(row)
+            }
+            db.getWallets().forEach { w ->
+                val active = w.id == currentId
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(if (active) blueSoft else surface, dp(12), if (active) blue else border)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onPick(w.id)
+                    }
+                }
+                row.addView(labelTv(w.name, 15f, if (active) blue else textPrimary, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(labelTv(formatRupees(w.currentPaise), 14f, textMuted, bold = true, tnum = true))
+                body.addView(row)
+            }
+            body.addView(space(dp(6)))
+            body.addView(fullWidthButton("+ Add Wallet", surfaceAlt, blue) {
+                dialog.dismiss()
+                showAddWalletSheet()
+            })
         }
-        box.addView(nameEt)
-        box.addView(balEt)
-        AlertDialog.Builder(this)
-            .setTitle("New Wallet")
-            .setView(box)
-            .setPositiveButton("Add") { _, _ ->
+    }
+
+    private fun showAddWalletSheet() {
+        openBottomSheet("New Wallet") { body, dialog ->
+            val nameEt = styledInput("Wallet name (e.g. HDFC, Pocket Money)")
+            val balEt = styledInput("Current balance in ₹ (e.g. 5000)", isNumber = true)
+            body.addView(nameEt)
+            body.addView(space(dp(8)))
+            body.addView(balEt)
+            body.addView(space(dp(12)))
+            body.addView(fullWidthButton("Add Wallet", blue, Color.WHITE) {
                 val paise = parseRupeesToPaise(balEt.text.toString())
                 val id = db.addWallet(nameEt.text.toString(), paise)
                 if (id > 0) {
                     selectedWalletId = id
                     refreshHeaderCapital()
                     renderCurrentTab()
+                    dialog.dismiss()
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            })
+        }
     }
 
-    private fun showEditWalletDialog(w: Wallet) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), 0)
-        }
-        val nameEt = EditText(this).apply { setText(w.name) }
-        val balEt = EditText(this).apply {
-            setText(String.format("%.2f", w.currentPaise / 100.0).removeSuffix(".00"))
-            hint = "Set exact current balance (₹)"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
-        }
-        box.addView(nameEt)
-        box.addView(balEt)
-        AlertDialog.Builder(this)
-            .setTitle("Edit Wallet")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ ->
+    private fun showEditWalletSheet(w: Wallet) {
+        openBottomSheet("Edit Wallet") { body, dialog ->
+            val nameEt = styledInput("Wallet name", initial = w.name)
+            val balEt = styledInput(
+                "Exact current balance (₹)",
+                initial = String.format("%.2f", w.currentPaise / 100.0).removeSuffix(".00"),
+                isNumber = true
+            )
+            body.addView(nameEt)
+            body.addView(space(dp(8)))
+            body.addView(balEt)
+            body.addView(space(dp(12)))
+            body.addView(fullWidthButton("Save Changes", blue, Color.WHITE) {
                 db.updateWallet(w.id, nameEt.text.toString(), parseRupeesToPaise(balEt.text.toString()))
                 refreshHeaderCapital()
                 renderCurrentTab()
-            }
-            .setNeutralButton("Delete") { _, _ ->
+                dialog.dismiss()
+            })
+            body.addView(space(dp(8)))
+            body.addView(fullWidthButton("Delete Wallet", redSoft, red) {
                 if (!db.deleteWallet(w.id)) {
-                    Toast.makeText(this, "Can't delete wallet with entries or last wallet", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Cannot delete wallet with entries or last wallet", Toast.LENGTH_SHORT).show()
                 } else {
                     refreshHeaderCapital()
                     renderCurrentTab()
+                    dialog.dismiss()
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            })
+        }
     }
 
-    private fun showNewTagDialog(onCreated: (Long) -> Unit) {
-        val et = EditText(this).apply { hint = "Tag name (e.g. Dental, Petrol)" }
-        AlertDialog.Builder(this)
-            .setTitle("New Tag")
-            .setView(et)
-            .setPositiveButton("Add") { _, _ ->
+    private fun showNewTagSheet(onCreated: (Long) -> Unit) {
+        openBottomSheet("New Tag") { body, dialog ->
+            val et = styledInput("Tag name (e.g. Dental, Petrol)")
+            body.addView(et)
+            body.addView(space(dp(12)))
+            body.addView(fullWidthButton("Add Tag", blue, Color.WHITE) {
                 val id = db.getOrCreateTag(et.text.toString())
-                if (id > 0) onCreated(id)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                if (id > 0) {
+                    dialog.dismiss()
+                    onCreated(id)
+                }
+            })
+        }
     }
 
-    private fun showEditEntryDialog(e: Entry) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(10), dp(20), 0)
-        }
-        val amtEt = EditText(this).apply {
-            setText(String.format("%.2f", e.amountPaise / 100.0).removeSuffix(".00"))
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        }
-        val noteEt = EditText(this).apply {
-            setText(e.note)
-            hint = "Note"
-        }
-        box.addView(amtEt)
-        box.addView(noteEt)
-        AlertDialog.Builder(this)
-            .setTitle(if (e.isIncome) "Edit Income" else "Edit Expense")
-            .setView(box)
-            .setPositiveButton("Update") { _, _ ->
+    private fun showEditEntrySheet(e: Entry) {
+        openBottomSheet(if (e.isIncome) "Edit Income" else "Edit Expense") { body, dialog ->
+            val amtEt = styledInput(
+                "Amount (₹)",
+                initial = String.format("%.2f", e.amountPaise / 100.0).removeSuffix(".00"),
+                isNumber = true
+            )
+            val noteEt = styledInput("Note", initial = e.note)
+            body.addView(amtEt)
+            body.addView(space(dp(8)))
+            body.addView(noteEt)
+            body.addView(space(dp(12)))
+            body.addView(fullWidthButton("Update Entry", blue, Color.WHITE) {
                 val newPaise = parseRupeesToPaise(amtEt.text.toString())
                 if (newPaise > 0) {
                     db.updateEntry(e.id, newPaise, e.isIncome, e.walletId, e.occurredAt, noteEt.text.toString(), e.tagIds)
                     refreshHeaderCapital()
                     renderCurrentTab()
+                    dialog.dismiss()
                 }
-            }
-            .setNeutralButton("Delete") { _, _ ->
+            })
+            body.addView(space(dp(8)))
+            body.addView(fullWidthButton("Delete Entry", redSoft, red) {
                 db.deleteEntry(e.id)
                 refreshHeaderCapital()
                 renderCurrentTab()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                dialog.dismiss()
+            })
+        }
     }
+
+    private fun showRestoreSheet() {
+        openBottomSheet("Restore JSON Backup") { body, dialog ->
+            val input = styledInput("Paste KhatA JSON here")
+            body.addView(input)
+            body.addView(space(dp(12)))
+            body.addView(fullWidthButton("Restore Backup", blue, Color.WHITE) {
+                val ok = db.importJson(input.text.toString())
+                Toast.makeText(this, if (ok) "Restored!" else "Invalid JSON", Toast.LENGTH_SHORT).show()
+                if (ok) {
+                    refreshHeaderCapital()
+                    renderCurrentTab()
+                    dialog.dismiss()
+                }
+            })
+        }
+    }
+
+    // =========================================================================
+    // MATH, DATE RANGES & UI HELPERS
+    // =========================================================================
 
     private data class RangeWindow(
         val startMs: Long,
@@ -1027,6 +1326,35 @@ class MainActivity : Activity() {
         return (if (neg) "−" else "") + "₹$grouped$dec"
     }
 
+    private fun styledInput(hintText: String, initial: String = "", isNumber: Boolean = false) = EditText(this).apply {
+        setText(initial)
+        hint = hintText
+        setTextColor(textPrimary)
+        setHintTextColor(textMuted)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        background = rounded(surfaceAlt, dp(12), border)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        setSingleLine(true)
+        if (isNumber) {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+        }
+    }
+
+    private fun fullWidthButton(label: String, bgColor: Int, fgColor: Int, onClick: () -> Unit) = TextView(this).apply {
+        text = label
+        gravity = Gravity.CENTER
+        setTextColor(fgColor)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        typeface = Typeface.DEFAULT_BOLD
+        background = rounded(bgColor, dp(14))
+        setPadding(dp(14), dp(13), dp(14), dp(13))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        setOnClickListener { onClick() }
+    }
+
     private fun pillButton(
         label: String,
         bgColor: Int,
@@ -1040,7 +1368,7 @@ class MainActivity : Activity() {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         background = rounded(bgColor, dp(20), strokeColor)
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setPadding(dp(12), dp(7), dp(12), dp(7))
         setOnClickListener { onClick() }
     }
 
