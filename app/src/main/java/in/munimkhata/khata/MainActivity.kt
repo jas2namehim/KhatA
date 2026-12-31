@@ -591,7 +591,7 @@ class MainActivity : Activity() {
             topRow.addView(pillButton("Pin", blueSoft, blue, bold = true) {
                 val defaultLabel = allTags.filter { it.id in tagList }.joinToString(" + ") { it.name }
                 db.pinCombo(defaultLabel, tagList, queryMatchAll)
-                Toast.makeText(this, "Pinned "$defaultLabel" to Watchlist", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Pinned $defaultLabel to Watchlist", Toast.LENGTH_SHORT).show()
             })
         }
         card.addView(topRow)
@@ -773,7 +773,7 @@ class MainActivity : Activity() {
                     }
                     setOnLongClickListener {
                         AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Unpin "${p.label}"?")
+                            .setTitle("Unpin ${p.label}?")
                             .setPositiveButton("Unpin") { _, _ ->
                                 db.unpinCombo(p.id)
                                 renderCurrentTab()
